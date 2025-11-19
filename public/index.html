@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Advanced Chord Decoder</title>
+	<style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #1e1e24; color: #fff; padding: 20px; }
+        .container { max-width: 700px; margin: 0 auto; background: #2b2b36; padding: 30px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h1 { text-align: center; color: #ff007f; margin-bottom: 10px; }
+        p.subtitle { text-align: center; color: #aaa; margin-bottom: 30px; font-size: 0.9em; }
+
+        .upload-area { border: 2px dashed #555; padding: 20px; text-align: center; border-radius: 8px; margin-bottom: 20px; }
+        input[type="file"] { display: block; margin: 10px auto; }
+
+        button#btn { width: 100%; background: linear-gradient(45deg, #ff007f, #7f00ff); border: none; padding: 15px; color: white; font-weight: bold; font-size: 18px; border-radius: 6px; cursor: pointer; transition: 0.2s; }
+        button#btn:hover { opacity: 0.9; transform: scale(1.02); }
+        button#btn:disabled { background: #555; cursor: not-allowed; transform: none; }
+
+        .results-header { display: flex; justify-content: space-between; margin-top: 30px; padding-bottom: 10px; border-bottom: 1px solid #444; font-weight: bold; color: #ccc; }
+        .result-box { max-height: 500px; overflow-y: auto; }
+
+        .row { display: flex; justify-content: space-between; padding: 12px 10px; border-bottom: 1px solid #333; transition: background 0.2s; }
+        .row:hover { background: #383845; }
+        .time { color: #888; font-family: monospace; display: flex; align-items: center;}
+
+        /* Chord Button Styling */
+        .chord-btn {
+            background: transparent;
+            border: 1px solid #00d2ff;
+            color: #00d2ff;
+            font-weight: bold;
+            font-size: 1.1em;
+            padding: 5px 15px;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: all 0.2s;
+            min-width: 100px;
+        }
+        .chord-btn:hover { background: #00d2ff; color: #222; transform: scale(1.05); }
+        .chord-btn:active { transform: scale(0.95); }
+        .chord-btn.complex { border-color: #ffcc00; color: #ffcc00; }
+        .chord-btn.complex:hover { background: #ffcc00; color: #222; }
+
+        /* Icon for audio */
+        .play-icon { font-size: 0.8em; margin-right: 5px; opacity: 0.7; }
+	</style>
+</head>
+<body>
+<div class="container">
+	<h1>🎵 AI Chord Decoder</h1>
+	<p class="subtitle">Upload WAV -> Get Chords -> Click to Listen</p>
+
+	<div class="upload-area">
+		<input type="file" id="fileInput" accept=".wav">
+	</div>
+
+	<button onclick="analyze()" id="btn">Analyze WAV File</button>
+
+	<div class="results-header">
+		<span>Time</span>
+		<span>Chord (Click to play)</span>
+	</div>
+	<div class="result-box" id="output"></div>
+</div>
+
+<script>
+	// --- WEB AUDIO SYNTHESIZER ---
+	const AudioContext = window.AudioContext || window.webkitAudioContext;
+	let audioCtx;
+
+	// Frequencies for octave 4 (Middle C area)
+	const NOTE_FREQS = {
+		'C': 261.63, 'C#': 277.18, 'D': 293.66, 'D#': 311.13,
+		'E': 329.63, 'F': 349.23, 'F#': 369.99, 'G': 392.00,
+		'G#': 415.30, 'A': 440.00, 'A#': 466.16, 'B': 493.88
+	};
+
+	const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+	// Intervals matching backend definitions
+	const CHORD_INTERVALS = {
+		'Maj':   [0, 4, 7],
+		'Min':   [0, 3, 7],
+		'Dim':   [0, 3, 6],
+		'Aug':   [0, 4, 8],
+		'Sus4':  [0, 5, 7],
+		'Dom7':  [0, 4, 7, 10],
+		'Min7':  [0, 3, 7, 10],
+		'Maj7':  [0, 4, 7, 11]
+	};
+
+	function initAudio() {
+		if (!audioCtx) audioCtx = new AudioContext();
+		if (audioCtx.state === 'suspended') audioCtx.resume();
+	}
+
+	function playChord(chordStr) {
+		initAudio();
+
+		// 1. Parse the chord string (e.g., "C# Maj7" or "G Dom7")
+		// Regex splits "C#" and "Maj7"
+		const match = chordStr.match(/^([A-G]#?)\s?(.*)$/);
+		if (!match) return;
+
+		const rootName = match[1];
+		const type = match[2] || 'Maj'; // Default to Maj if type is missing
+
+		if (!NOTE_FREQS[rootName] || !CHORD_INTERVALS[type]) return;
+
+		const rootIndex = NOTE_NAMES.indexOf(rootName);
+		const intervals = CHORD_INTERVALS[type];
+
+		// 2. Create an oscillator for each note in the chord
+		intervals.forEach(interval => {
+			// Calculate note frequency
+			const noteIndex = (rootIndex + interval) % 12;
+			let freq = NOTE_FREQS[NOTE_NAMES[noteIndex]];
+
+			// If note wraps around (e.g. B to C), bump octave
+			if ((rootIndex + interval) >= 12) freq *= 2;
+
+			playTone(freq);
+		});
+	}
+
+	function playTone(freq) {
+		const osc = audioCtx.createOscillator();
+		const gainNode = audioCtx.createGain();
+
+		osc.type = 'triangle'; // "Triangle" sounds more pleasant/like a synth than "Sine"
+		osc.frequency.value = freq;
+
+		// Envelope (Fade in and Fade out)
+		gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+		gainNode.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + 0.05); // Attack
+		gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.5); // Decay
+
+		osc.connect(gainNode);
+		gainNode.connect(audioCtx.destination);
+
+		osc.start();
+		osc.stop(audioCtx.currentTime + 1.5);
+	}
+
+
+	// --- MAIN APP LOGIC ---
+
+	async function analyze() {
+		const fileInput = document.getElementById('fileInput');
+		const output = document.getElementById('output');
+		const btn = document.getElementById('btn');
+
+		if(fileInput.files.length === 0) return alert("Please select a .WAV file");
+
+		btn.disabled = true;
+		btn.innerText = "Decoding Audio...";
+		output.innerHTML = "<p style='text-align:center; padding:20px; color:#666'>Calculating FFT and Chroma vectors...</p>";
+
+		const formData = new FormData();
+		formData.append('file', fileInput.files[0]);
+
+		try {
+			const req = await fetch('/analyze', { method: 'POST', body: formData });
+			const data = await req.json();
+
+			output.innerHTML = "";
+
+			if(data.error) {
+				output.innerHTML = `<p style="color:red; text-align:center;">${data.error}</p>`;
+			} else {
+				if(data.results.length === 0) {
+					output.innerHTML = `<p style="text-align:center; color:#aaa">No chords detected (audio might be too quiet).</p>`;
+				}
+
+				data.results.forEach(row => {
+					const isComplex = row.chord.match(/[0-9]|Dim|Aug/);
+					const complexClass = isComplex ? 'complex' : '';
+
+					// Note: We wrap the chord in a button with onclick
+					output.innerHTML += `
+                            <div class="row">
+                                <span class="time">${row.time}</span>
+                                <button class="chord-btn ${complexClass}" onclick="playChord('${row.chord}')">
+                                    <span class="play-icon">🔊</span> ${row.chord}
+                                </button>
+                            </div>
+                        `;
+				});
+			}
+		} catch (err) {
+			output.innerHTML = "<p style='color:red; text-align:center'>Server Connection Failed.</p>";
+		} finally {
+			btn.disabled = false;
+			btn.innerText = "Analyze WAV File";
+		}
+	}
+</script>
+</body>
+</html>
